@@ -50,10 +50,3 @@ Compare (A) pure random generation, (B) reject-unreachable random generation, an
 2. Introduce a deterministic combat simulator with two skill profiles; record damage received, win rate, and time to complete.
 3. Redefine fairness using successful encounters and avoidable damage, not just layout proxies.
 4. Export Godot-compatible JSON and instantiate room scenes from tile maps.
-
-## Repository checklist
-
-- [ ] Push all files to your actual repository.
-- [ ] Copy the actual repository URL and `git rev-parse HEAD` SHA into the PDF.
-- [ ] Confirm the exact reproduction command on your own computer.
-- [ ] Submit `lastname-firstname-project-definition.pdf` before November 12, 2026, 9:30 a.m. MST.
