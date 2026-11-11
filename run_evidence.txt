@@ -1,0 +1,32 @@
+AI DUNGEON ARCHITECT — PROOF OF CONCEPT
+Seed: 42 | Search iterations: 400 | Accepted mutations: 369
+Initial score: 0.8512 | Final best score: 0.9094
+Initial playable: True | Final playable: True
+Initial map quality: 0.805 | Final: 1.0
+Dungeon node types: 0:start, 1:enemy, 2:enemy, 3:enemy, 4:treasure, 5:enemy, 6:miniboss
+Room connections: [(0, 1), (1, 2), (1, 4), (2, 3), (3, 5), (3, 6)]
+Legend: I=entrance O=exit #=wall +=shortest path S=snake B=bird
+
+ROOM 1 (enemy)
+..#....#.
+.#.....#.
+......##.
+.#.###S..
+IB++++++O
+.#....#..
+#..#..##.
+.#..#SS##
+......##.
+
+ROOM 6 (miniboss)
+#.#B.....
+........#
+.........
+#..##..#.
+I+##....O
+.+S++++++
+.........
+.#.#.....
+.#....#..
+
+Result saved: result.json
