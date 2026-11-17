@@ -1,0 +1,6 @@
+case,seed,steps,grid_size,status,condition_met,initial_score,best_score,improvement,initial_playable,playable,accepted,attempted,evaluations,neutral_energy,neutral_score,repeats,no_ops,elapsed_seconds,first_playable_candidate
+supported-seed42,42,400,9,SUCCESS,True,0.8439114250363704,0.908505942976791,0.06459451794042059,True,True,325,400,395,64,64,6,0,0.214872700,1
+supported-seed7,7,400,9,SUCCESS,True,0.8603083227961406,0.8946149179458593,0.03430659514971879,True,True,350,400,389,62,62,12,0,0.198533600,1
+blocked-seed42,42,400,9,SUCCESS,True,0.0,0.9072898557424303,0.9072898557424303,False,True,317,400,396,70,70,5,0,0.197024100,18
+impossible-case,42,400,9,UNPLAYABLE,True,0.0,0.0,0.0,False,False,399,400,396,399,400,5,0,0.211906800,
+unsupported-case,42,400,9,INVALID_INPUT,True,,,,,,0,0,0,0,0,0,0,0.000004200,

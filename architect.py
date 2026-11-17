@@ -1,11 +1,10 @@
-"""AI Dungeon Architect proof of concept. Python 3.10+, standard library only.
-
-The score is an explicitly defined DESIGN HEURISTIC, not a human fairness metric.
-Run: python architect.py --seed 42 --steps 400
-"""
+"""AI Dungeon Architect, a standard-library simulated annealing agent."""
 import argparse
 import copy
 import json
+import math
+from pathlib import Path
+from time import perf_counter
 import random
 from collections import deque
 
@@ -14,8 +13,10 @@ ENTRY = (0, 4)
 EXIT = (8, 4)
 START, BOSS = 0, 6
 BASE_EDGES = {(0, 1), (1, 2), (2, 3), (3, 6), (1, 4), (3, 5)}
-OPTIONAL_EDGES = {(2, 4), (2, 5), (4, 5)}
+OPTIONAL_EDGES = ((2, 4), (2, 5), (4, 5))
 ENEMY_TYPES = ('snake', 'bird')
+ACTIONS = ('wall', 'enemy_pos', 'enemy_type', 'swap_kind', 'edge')
+CASES = ('supported', 'blocked', 'impossible', 'unsupported')
 
 
 def neighbors(p):
@@ -31,6 +32,8 @@ def distance(a, b):
 
 def shortest_path(room):
     blocked = set(map(tuple, room['walls']))
+    if ENTRY in blocked or EXIT in blocked:
+        return []
     q = deque([ENTRY])
     prev = {ENTRY: None}
     while q:
@@ -101,6 +104,7 @@ def score_room(room, kind):
     wall_fraction = len(room['walls']) / (SIZE * SIZE - 2)
     geometry = max(0.0, 1.0 - abs(wall_fraction - 0.19) / 0.19)
     enemies = room['enemies']
+    spacing = spawn_safety = diversity = 0.0
     if kind in ('start', 'treasure'):
         # Noncombat rooms must not have enemies in this prototype.
         enemy_quality = 1.0 if not enemies else 0.0
@@ -120,95 +124,194 @@ def score_room(room, kind):
     return result, {'reachable': True, 'path_length': length,
                     'route_interest': round(route_interest, 3),
                     'geometry': round(geometry, 3),
-                    'enemy_quality': round(enemy_quality, 3)}
+                    'enemy_quality': round(enemy_quality, 3),
+                    'enemy_spacing': round(spacing, 3) if enemies else None,
+                    'spawn_safety': round(spawn_safety, 3) if enemies else None,
+                    'enemy_type_diversity': round(diversity, 3) if enemies else None,
+                    'enemy_count': len(enemies)}
 
 
 def score_dungeon(dungeon):
     kinds = dungeon['kinds']
     scores = {i: score_room(dungeon['rooms'][i], kinds[i]) for i in range(7)}
-    playable = all(info['reachable'] for _, info in scores.values())
     d0, adj = graph_distance(dungeon['edges'], START)
     db, _ = graph_distance(dungeon['edges'], BOSS)
     treasure = next(i for i in kinds if kinds[i] == 'treasure')
-    # Goal: one side branch, accessed before the miniboss, with some risk between.
-    branch = 1.0 if len(adj[treasure]) == 1 and treasure not in (START, BOSS) else 0.35
-    treasure_before_boss = 1.0 if d0[treasure] < d0[BOSS] else 0.0
-    boss_depth = min(d0[BOSS] / 4, 1)
-    enemy_before_boss = sum(kinds[i] == 'enemy' and d0[i] < d0[BOSS] for i in kinds)
-    pacing = min(enemy_before_boss / 2, 1.0)
-    map_quality = 0.3 * branch + 0.3 * treasure_before_boss + 0.2 * boss_depth + 0.2 * pacing
-    average_room_quality = sum(s for s, _ in scores.values()) / len(scores)
+    boss_distance = d0.get(BOSS)
+    treasure_distance = d0.get(treasure)
+    side_branch = len(adj[treasure]) == 1
+    graph_connected = len(d0) == len(kinds)
+    reachable_rooms = sum(info['reachable'] for _, info in scores.values())
+    playable = graph_connected and reachable_rooms == len(kinds)
+    map_quality = 0.0
+    detour = None
+    mean_pair_distance = None
+    if graph_connected:
+        detour = treasure_distance + db[treasure] - boss_distance
+        branch = 1.0 if side_branch else 0.35
+        treasure_before_boss = float(treasure_distance < boss_distance)
+        boss_depth = min(boss_distance / 4, 1)
+        enemy_before_boss = sum(kinds[i] == 'enemy' and d0[i] < boss_distance for i in kinds)
+        pacing = min(enemy_before_boss / 2, 1.0)
+        # An optional reward should require a short excursion from the direct boss route.
+        route_quality = max(0.0, 1 - abs(detour - 2) / 4)
+        pair_distances = [distance for i in kinds
+                          for j, distance in graph_distance(dungeon['edges'], i)[0].items() if i < j]
+        mean_pair_distance = sum(pair_distances) / len(pair_distances)
+        access = max(0.0, 1 - (mean_pair_distance - 1) / 5)
+        map_quality = (0.25 * branch + 0.25 * treasure_before_boss + 0.2 * boss_depth
+                       + 0.15 * pacing + 0.1 * route_quality + 0.05 * access)
+    average_room_quality = sum(score for score, _ in scores.values()) / len(scores)
     total = (0.72 * average_room_quality + 0.28 * map_quality) if playable else 0.0
     return total, {'playable': playable, 'room_quality': round(average_room_quality, 4),
                    'map_quality': round(map_quality, 4), 'treasure_node': treasure,
-                   'treasure_is_side_branch': len(adj[treasure]) == 1,
-                   'miniboss_distance': d0[BOSS],
+                   'treasure_is_side_branch': side_branch, 'treasure_distance': treasure_distance,
+                   'treasure_detour': detour, 'miniboss_distance': boss_distance,
+                   'mean_pair_distance': mean_pair_distance,
+                   'graph_connected': graph_connected, 'reachable_nodes': sorted(d0),
+                   'navigable_rooms': reachable_rooms,
                    'rooms': {str(i): detail for i, (_, detail) in scores.items()}}
 
 
-def mutate(dungeon, rng):
+def free_tiles(room):
+    occupied = set(room['walls']) | {tuple(enemy['pos']) for enemy in room['enemies']}
+    return [(x, y) for y in range(SIZE) for x in range(SIZE)
+            if (x, y) not in occupied and (x, y) not in (ENTRY, EXIT)]
+
+
+def propose(dungeon, rng, percepts):
     out = copy.deepcopy(dungeon)
-    operation = rng.choice(('wall', 'wall', 'enemy_pos', 'enemy_type', 'swap_kind', 'edge'))
-    if operation == 'swap_kind':
-        a = next(i for i in out['kinds'] if out['kinds'][i] == 'treasure')
+    action = rng.choice(('wall', *ACTIONS))
+    if action == 'edge':
+        edge = rng.choice(OPTIONAL_EDGES)
+        added = edge not in out['edges']
+        out['edges'].symmetric_difference_update({edge})
+        return out, {'action': action, 'edge': edge, 'added': added}
+
+    if action == 'swap_kind':
+        a = percepts['treasure_node']
         b = rng.choice([i for i in range(1, 6) if i != a])
-        out['kinds'][a], out['kinds'][b] = out['kinds'][b], out['kinds'][a]
-        # Regenerate enemies to enforce the semantics of the changed room types.
-        for i in (a, b):
-            walls = out['rooms'][i]['walls']
-            free = [(x, y) for y in range(SIZE) for x in range(SIZE)
-                    if (x, y) not in walls and (x, y) not in (ENTRY, EXIT)]
-            rng.shuffle(free)
-            out['rooms'][i]['enemies'] = ([{'pos': p, 'type': ENEMY_TYPES[j % 2]}
-                                         for j, p in enumerate(free[:4])]
-                                        if out['kinds'][i] == 'enemy' else [])
-    elif operation == 'edge':
-        e = rng.choice(sorted(OPTIONAL_EDGES))
-        if e in out['edges']:
-            out['edges'].remove(e)
-        else:
-            out['edges'].add(e)
-    else:
-        i = rng.choice(list(range(1, 7)))
+        old_enemies = out['rooms'][b]['enemies']
+        out['kinds'][a], out['kinds'][b] = 'enemy', 'treasure'
+        free = free_tiles(out['rooms'][a])
+        rng.shuffle(free)
+        enemies = [{'pos': p, 'type': ENEMY_TYPES[j % 2]} for j, p in enumerate(free[:4])]
+        out['rooms'][a]['enemies'] = enemies
+        out['rooms'][b]['enemies'] = []
+        return out, {'action': action, 'previous_treasure': a, 'new_treasure': b,
+                     'removed_enemies': old_enemies, 'added_enemies': enemies}
+
+    if action == 'wall':
+        blocked = [i for i, detail in percepts['rooms'].items() if not detail['reachable']]
+        repair = bool(blocked) and rng.random() < 0.5
+        i = int(rng.choice(blocked)) if repair else rng.randrange(7)
         room = out['rooms'][i]
-        if operation == 'wall':
-            p = (rng.randrange(SIZE), rng.randrange(SIZE))
-            used = [tuple(e['pos']) for e in room['enemies']]
-            if p not in (ENTRY, EXIT) and p not in used:
-                if p in room['walls']:
-                    room['walls'].remove(p)
-                else:
-                    room['walls'].append(p)
-        elif room['enemies']:
-            e = rng.choice(room['enemies'])
-            if operation == 'enemy_type':
-                e['type'] = 'bird' if e['type'] == 'snake' else 'snake'
-            else:
-                free = [(x, y) for y in range(SIZE) for x in range(SIZE)
-                        if (x, y) not in room['walls'] and (x, y) not in (ENTRY, EXIT)
-                        and (x, y) not in [tuple(v['pos']) for v in room['enemies']]]
-                if free:
-                    e['pos'] = rng.choice(free)
-    return out
+        walls = room['walls']
+        free = free_tiles(room)
+        keep_treasure_capacity = out['kinds'][i] == 'treasure' and len(free) <= 4
+        options = walls if (repair and walls) or keep_treasure_capacity else walls + free
+        position = rng.choice(sorted(options))
+        added = position not in walls
+        if added:
+            walls.append(position)
+        else:
+            walls.remove(position)
+        return out, {'action': action, 'room': i, 'position': position, 'added': added,
+                     'repair_biased': repair}
+
+    i = rng.choice([i for i, room in out['rooms'].items() if room['enemies']])
+    room = out['rooms'][i]
+    index = rng.randrange(len(room['enemies']))
+    enemy = room['enemies'][index]
+    effect = {'action': action, 'room': i, 'enemy_index': index}
+    if action == 'enemy_type':
+        effect['from'] = enemy['type']
+        enemy['type'] = 'bird' if enemy['type'] == 'snake' else 'snake'
+        effect['to'] = enemy['type']
+    else:
+        options = free_tiles(room)
+        if options:
+            effect['from'] = enemy['pos']
+            enemy['pos'] = rng.choice(options)
+            effect['to'] = enemy['pos']
+        else:
+            effect['no_op'] = 'no_free_tile'
+    return out, effect
+
+
+def mutate(dungeon, rng):
+    return propose(dungeon, rng, score_dungeon(dungeon)[1])[0]
+
+
+def state_key(dungeon):
+    return (tuple(sorted(dungeon['edges'])),
+            tuple((dungeon['kinds'][i], tuple(sorted(room['walls'])),
+                   tuple(sorted((tuple(enemy['pos']), enemy['type']) for enemy in room['enemies'])))
+                  for i, room in sorted(dungeon['rooms'].items())))
+
+
+def energy(score, detail):
+    if detail['playable']:
+        return score
+    return -((7 - detail['navigable_rooms']) + (7 - len(detail['reachable_nodes']))) / 14
+
+
+def acceptance(delta, temperature, rng):
+    if delta >= 0:
+        return 1.0, None, True
+    probability = math.exp(delta / temperature)
+    draw = rng.random()
+    return probability, draw, draw < probability
+
+
+def search(dungeon, rng, steps):
+    current = best = dungeon
+    current_score, current_detail = score_dungeon(current)
+    initial_score, initial_detail = current_score, current_detail
+    best_score, best_detail = current_score, current_detail
+    current_key = state_key(current)
+    cache = {current_key: (current_score, current_detail)}
+    accepted = neutral = score_neutral = repeats = no_ops = 0
+    trace = []
+    for step in range(steps):
+        candidate, effect = propose(current, rng, current_detail)
+        key = state_key(candidate)
+        no_op = key == current_key
+        cached = key in cache
+        if not cached:
+            cache[key] = score_dungeon(candidate)
+        candidate_score, candidate_detail = cache[key]
+        delta = energy(candidate_score, candidate_detail) - energy(current_score, current_detail)
+        temperature = 0.06 * (1 - step / steps) + 0.002
+        probability, draw, accepted_now = ((0.0, None, False) if no_op
+                                            else acceptance(delta, temperature, rng))
+        no_ops += no_op
+        repeats += cached and not no_op
+        neutral += delta == 0 and not no_op
+        tied_score = candidate_score == current_score and not no_op
+        score_neutral += tied_score
+        previous_score = current_score
+        if accepted_now:
+            current, current_score, current_detail, current_key = candidate, candidate_score, candidate_detail, key
+            accepted += 1
+        if energy(candidate_score, candidate_detail) > energy(best_score, best_detail):
+            best, best_score, best_detail = candidate, candidate_score, candidate_detail
+        trace.append({'step': step + 1, 'effect': effect, 'candidate_score': candidate_score,
+                      'candidate_metrics': candidate_detail, 'previous_score': previous_score,
+                      'current_score': current_score, 'best_score': best_score,
+                      'temperature': temperature, 'energy_delta': delta, 'probability': probability,
+                      'draw': draw, 'accepted': accepted_now, 'cached': cached, 'no_op': no_op,
+                      'neutral': delta == 0 and not no_op, 'score_neutral': tied_score})
+    return best, {'accepted': accepted, 'attempted_mutations': steps, 'evaluations': len(cache),
+                  'neutral_mutations': neutral, 'repeat_mutations': repeats, 'no_ops': no_ops,
+                  'score_neutral_mutations': score_neutral,
+                  'initial_score': initial_score, 'initial': initial_detail,
+                  'best_score': best_score, 'best': best_detail, 'trace': trace}
 
 
 def optimize(dungeon, rng, steps):
-    current = copy.deepcopy(dungeon)
-    current_score, _ = score_dungeon(current)
-    best, best_score = copy.deepcopy(current), current_score
-    accepted = 0
-    for step in range(steps):
-        candidate = mutate(current, rng)
-        candidate_score, _ = score_dungeon(candidate)
-        # Simulated annealing allows some downhill moves; helps escape local maxima.
-        temperature = 0.06 * (1 - step / max(1, steps)) + 0.002
-        import math
-        if candidate_score >= current_score or rng.random() < math.exp((candidate_score - current_score) / temperature):
-            current, current_score = candidate, candidate_score
-            accepted += 1
-        if current_score > best_score:
-            best, best_score = copy.deepcopy(current), current_score
-    return best, accepted
+    best, evidence = search(dungeon, rng, max(0, steps))
+    return copy.deepcopy(best), evidence['accepted']
 
 
 def render_room(room):
@@ -231,34 +334,93 @@ def as_json(dungeon):
             'rooms': {str(i): room for i, room in dungeon['rooms'].items()}}
 
 
-def main():
-    ap = argparse.ArgumentParser()
-    ap.add_argument('--seed', type=int, default=42)
-    ap.add_argument('--steps', type=int, default=400)
-    ap.add_argument('--output', default='result.json')
-    args = ap.parse_args()
-    rng = random.Random(args.seed)
-    initial = random_dungeon(rng)
-    initial_score, initial_detail = score_dungeon(initial)
-    best, accepted = optimize(initial, rng, args.steps)
-    best_score, best_detail = score_dungeon(best)
-    print('AI DUNGEON ARCHITECT — PROOF OF CONCEPT')
-    print(f'Seed: {args.seed} | Search iterations: {args.steps} | Accepted mutations: {accepted}')
-    print(f'Initial score: {initial_score:.4f} | Final best score: {best_score:.4f}')
-    print(f'Initial playable: {initial_detail["playable"]} | Final playable: {best_detail["playable"]}')
-    print(f'Initial map quality: {initial_detail["map_quality"]} | Final: {best_detail["map_quality"]}')
-    print('Dungeon node types:', ', '.join(f'{i}:{best["kinds"][i]}' for i in range(7)))
-    print('Room connections:', sorted(best['edges']))
-    print('Legend: I=entrance O=exit #=wall +=shortest path S=snake B=bird')
-    for i in (1, 6):
-        print(f'\nROOM {i} ({best["kinds"][i]})\n{render_room(best["rooms"][i])}')
-    with open(args.output, 'w', encoding='utf8') as f:
-        json.dump({'seed': args.seed, 'steps': args.steps, 'accepted': accepted,
-                   'initial_score': initial_score, 'initial': initial_detail,
-                   'best_score': best_score, 'best': best_detail,
-                   'dungeon': as_json(best)}, f, indent=2)
-    print(f'\nResult saved: {args.output}')
+def run_case(case='supported', seed=42, steps=400, grid_size=SIZE):
+    start_time = perf_counter()
+    result = {'case': case, 'seed': seed, 'steps': steps, 'grid_size': grid_size,
+              'room_count': 7, 'available_actions': ACTIONS, 'status': 'INVALID_INPUT',
+              'success': False, 'initial_dungeon': None, 'dungeon': None,
+              'initial_score': None, 'best_score': None, 'initial': None, 'best': None,
+              'accepted': 0, 'attempted_mutations': 0, 'evaluations': 0, 'trace': [],
+              'neutral_mutations': 0, 'score_neutral_mutations': 0,
+              'repeat_mutations': 0, 'no_ops': 0}
+    if type(seed) is not int:
+        result['reason'] = 'seed_must_be_an_integer'
+    elif type(steps) is not int or not 1 <= steps <= 10000:
+        result['reason'] = 'steps_must_be_1_to_10000'
+    elif type(grid_size) is not int or grid_size != SIZE:
+        result['reason'] = 'only_9_by_9_grids_are_supported'
+    elif case not in CASES:
+        result['reason'] = 'unknown_case'
+    elif case == 'unsupported':
+        result['reason'] = 'unsupported_requested_environment'
+    else:
+        rng = random.Random(seed)
+        initial = random_dungeon(rng)
+        if case == 'blocked':
+            # Keep the generated dungeon and seal the start with a vertical wall.
+            initial['rooms'][START]['walls'] = sorted(
+                set(initial['rooms'][START]['walls']) | {(4, y) for y in range(SIZE)})
+        elif case == 'impossible':
+            # No optional edge touches the start node.
+            initial['edges'].remove((0, 1))
+        best, evidence = search(initial, rng, steps)
+        result.update(evidence, initial_dungeon=as_json(initial), dungeon=as_json(best))
+        result['success'] = evidence['best']['playable']
+        result['status'] = 'SUCCESS' if result['success'] else 'UNPLAYABLE'
+        result['reason'] = ('budget_exhausted_with_playable_design' if result['success']
+                            else 'budget_exhausted_without_playable_design')
+    result['elapsed_seconds'] = perf_counter() - start_time
+    return result
+
+
+def trace_text(result):
+    lines = [f"{result['status']} | {result['reason']} | seed={result['seed']} | case={result['case']}",
+             f"Initial score={result['initial_score']} | best score={result['best_score']}"]
+    for step in result['trace']:
+        metrics = step['candidate_metrics']
+        decision = 'accepted' if step['accepted'] else 'rejected'
+        lines.append(f"{step['step']:4} {step['effect']} | {decision} | "
+                     f"candidate={step['candidate_score']:.4f} current={step['current_score']:.4f} "
+                     f"best={step['best_score']:.4f} | BFS {metrics['navigable_rooms']}/7 rooms "
+                     f"graph={len(metrics['reachable_nodes'])}/7 | cached={step['cached']} "
+                     f"neutral={step['neutral']}")
+    return '\n'.join(lines) + '\n'
+
+
+def cli_integer(value):
+    try:
+        return int(value)
+    except ValueError:
+        return value
+
+
+def main(default_output='result.json'):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--seed', type=cli_integer, default=42)
+    parser.add_argument('--steps', type=cli_integer, default=400)
+    parser.add_argument('--case', default='supported', help=', '.join(CASES))
+    parser.add_argument('--grid-size', type=cli_integer, default=SIZE)
+    parser.add_argument('--output', type=Path, default=Path(default_output))
+    parser.add_argument('--trace', type=Path)
+    args = parser.parse_args()
+    result = run_case(args.case, args.seed, args.steps, args.grid_size)
+    args.output.parent.mkdir(parents=True, exist_ok=True)
+    args.output.write_text(json.dumps(result, indent=2) + '\n', encoding='utf-8')
+    if args.trace:
+        args.trace.parent.mkdir(parents=True, exist_ok=True)
+        args.trace.write_text(trace_text(result), encoding='utf-8')
+    print(trace_text({**result, 'trace': []}), end='')
+    if result['dungeon']:
+        dungeon = result['dungeon']
+        print('Dungeon node types:', ', '.join(f'{i}:{kind}' for i, kind in dungeon['kinds'].items()))
+        print('Room connections:', dungeon['edges'])
+        print('Legend: I=entrance O=exit #=wall +=shortest path S=snake B=bird')
+        for i in ('1', '6'):
+            print(f"ROOM {i} ({dungeon['kinds'][i]})")
+            print(render_room(dungeon['rooms'][i]))
+    print(f'Result saved: {args.output}')
+    return {'SUCCESS': 0, 'UNPLAYABLE': 1, 'INVALID_INPUT': 2}[result['status']]
 
 
 if __name__ == '__main__':
-    main()
+    raise SystemExit(main())
