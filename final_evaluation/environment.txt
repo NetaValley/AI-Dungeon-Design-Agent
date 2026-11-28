@@ -1,0 +1,6 @@
+2026-11-27T22:02:42.104346+00:00
+Windows-11-10.0.26200-SP0
+CPython 3.14.7
+Standard library only
+python -m final_evaluation.run
+python -m unittest -v

@@ -1,0 +1,22 @@
+test_path_is_contiguous (test_architect.ArchitectTests.test_path_is_contiguous) ... ok
+test_search_never_returns_worse_best (test_architect.ArchitectTests.test_search_never_returns_worse_best) ... ok
+test_types (test_architect.ArchitectTests.test_types) ... ok
+test_addable_edge_prevents_false_rejection (tests.test_vertical_slice.VerticalSliceTests.test_addable_edge_prevents_false_rejection) ... ok
+test_bfs_blocked_room (tests.test_vertical_slice.VerticalSliceTests.test_bfs_blocked_room) ... ok
+test_bfs_open_room (tests.test_vertical_slice.VerticalSliceTests.test_bfs_open_room) ... ok
+test_blocked_case_is_recoverable (tests.test_vertical_slice.VerticalSliceTests.test_blocked_case_is_recoverable) ... ok
+test_budget_failure_is_not_structural (tests.test_vertical_slice.VerticalSliceTests.test_budget_failure_is_not_structural) ... ok
+test_cli_json_and_trace (tests.test_vertical_slice.VerticalSliceTests.test_cli_json_and_trace) ... ok
+test_copy_on_write_and_mutation_validity (tests.test_vertical_slice.VerticalSliceTests.test_copy_on_write_and_mutation_validity) ... ok
+test_metropolis_acceptance (tests.test_vertical_slice.VerticalSliceTests.test_metropolis_acceptance) ... ok
+test_score_components_and_graph_shortcut (tests.test_vertical_slice.VerticalSliceTests.test_score_components_and_graph_shortcut) ... ok
+test_seed_is_deterministic (tests.test_vertical_slice.VerticalSliceTests.test_seed_is_deterministic) ... ok
+test_success_case (tests.test_vertical_slice.VerticalSliceTests.test_success_case) ... ok
+test_trace_actions_inspectable (tests.test_vertical_slice.VerticalSliceTests.test_trace_actions_inspectable) ... ok
+test_unplayable_case (tests.test_vertical_slice.VerticalSliceTests.test_unplayable_case) ... ok
+test_unsupported_input (tests.test_vertical_slice.VerticalSliceTests.test_unsupported_input) ... ok
+
+----------------------------------------------------------------------
+Ran 17 tests in 6.945s
+
+OK

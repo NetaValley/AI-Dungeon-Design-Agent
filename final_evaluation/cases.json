@@ -1,0 +1,36 @@
+{
+  "expectations": {
+    "generate": ["SUCCESS", "budget_exhausted_with_playable_design"],
+    "repair": ["SUCCESS", "budget_exhausted_with_playable_design"],
+    "budget": ["UNPLAYABLE", "budget_exhausted_without_playable_design"],
+    "structural": ["UNPLAYABLE", "structurally_unreachable_under_allowed_edges"],
+    "unsupported": ["INVALID_INPUT", "unsupported_requested_environment"],
+    "unknown": ["INVALID_INPUT", "unknown_case"],
+    "seed": ["INVALID_INPUT", "seed_must_be_an_integer"],
+    "steps": ["INVALID_INPUT", "steps_must_be_1_to_10000"],
+    "grid": ["INVALID_INPUT", "grid_size_must_be_16_to_64"]
+  },
+  "columns": ["id", "case", "seed", "steps", "grid_size", "expectation"],
+  "cases": [
+    ["normal-42", "supported", 42, 120, 28, "generate"],
+    ["normal-7", "supported", 7, 120, 28, "generate"],
+    ["normal-123", "supported", 123, 120, 28, "generate"],
+    ["normal-negative", "supported", -17, 120, 28, "generate"],
+    ["grid-16", "supported", 71, 120, 16, "generate"],
+    ["grid-23", "supported", 23, 120, 23, "generate"],
+    ["grid-40", "supported", 80, 120, 40, "generate"],
+    ["grid-64", "supported", 64, 120, 64, "generate"],
+    ["blocked-42-budget-1", "blocked", 42, 1, 28, "budget"],
+    ["blocked-42-budget-400", "blocked", 42, 400, 28, "repair"],
+    ["blocked-7-grid-16", "blocked", 7, 400, 16, "repair"],
+    ["disconnected-42", "disconnected", 42, 120, 28, "repair"],
+    ["disconnected-123", "disconnected", 123, 120, 32, "repair"],
+    ["isolated-start-42", "impossible", 42, 400, 28, "structural"],
+    ["isolated-start-7", "impossible", 7, 120, 16, "structural"],
+    ["unsupported-environment", "unsupported", 42, 120, 28, "unsupported"],
+    ["unknown-environment", "unknown", 42, 120, 28, "unknown"],
+    ["malformed-seed", "supported", "bad", 120, 28, "seed"],
+    ["zero-budget", "supported", 42, 0, 28, "steps"],
+    ["oversized-grid", "supported", 42, 120, 65, "grid"]
+  ]
+}

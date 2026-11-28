@@ -1,0 +1,133 @@
+normal-42: SUCCESS (budget_exhausted_with_playable_design), task_met=True, expectation_met=True
+normal-7: SUCCESS (budget_exhausted_with_playable_design), task_met=False, expectation_met=False
+normal-123: SUCCESS (budget_exhausted_with_playable_design), task_met=True, expectation_met=True
+normal-negative: SUCCESS (budget_exhausted_with_playable_design), task_met=False, expectation_met=False
+grid-16: SUCCESS (budget_exhausted_with_playable_design), task_met=True, expectation_met=True
+grid-23: SUCCESS (budget_exhausted_with_playable_design), task_met=True, expectation_met=True
+grid-40: SUCCESS (budget_exhausted_with_playable_design), task_met=True, expectation_met=True
+grid-64: SUCCESS (budget_exhausted_with_playable_design), task_met=True, expectation_met=True
+blocked-42-budget-1: UNPLAYABLE (budget_exhausted_without_playable_design), task_met=False, expectation_met=True
+blocked-42-budget-400: SUCCESS (budget_exhausted_with_playable_design), task_met=True, expectation_met=True
+blocked-7-grid-16: SUCCESS (budget_exhausted_with_playable_design), task_met=True, expectation_met=True
+disconnected-42: SUCCESS (budget_exhausted_with_playable_design), task_met=True, expectation_met=True
+disconnected-123: SUCCESS (budget_exhausted_with_playable_design), task_met=True, expectation_met=True
+isolated-start-42: UNPLAYABLE (structurally_unreachable_under_allowed_edges), task_met=True, expectation_met=True
+isolated-start-7: UNPLAYABLE (structurally_unreachable_under_allowed_edges), task_met=True, expectation_met=True
+unsupported-environment: INVALID_INPUT (unsupported_requested_environment), task_met=True, expectation_met=True
+unknown-environment: INVALID_INPUT (unknown_case), task_met=True, expectation_met=True
+malformed-seed: INVALID_INPUT (seed_must_be_an_integer), task_met=True, expectation_met=True
+zero-budget: INVALID_INPUT (steps_must_be_1_to_10000), task_met=True, expectation_met=True
+oversized-grid: INVALID_INPUT (grid_size_must_be_16_to_64), task_met=True, expectation_met=True
+{
+  "generation_playable": {
+    "count": 12,
+    "denominator": 13,
+    "rate": 0.9230769230769231
+  },
+  "generation_task_met": {
+    "count": 10,
+    "denominator": 13,
+    "rate": 0.7692307692307693
+  },
+  "failure_handling": {
+    "count": 8,
+    "denominator": 8,
+    "rate": 1
+  },
+  "all_task_goals": {
+    "count": 17,
+    "denominator": 20,
+    "rate": 0.85
+  },
+  "predeclared_expectations": {
+    "count": 18,
+    "denominator": 20,
+    "rate": 0.9
+  },
+  "statistics": {
+    "initial_score": {
+      "denominator": 15,
+      "mean": 0.43930998470945304,
+      "population_stdev": 0.41100533276181805,
+      "min": 0.0,
+      "max": 0.8375815713980649
+    },
+    "final_score": {
+      "denominator": 15,
+      "mean": 0.6896513294308193,
+      "population_stdev": 0.34543630970069045,
+      "min": 0.0,
+      "max": 0.8896586755325182
+    },
+    "absolute_gain": {
+      "denominator": 15,
+      "mean": 0.25034134472136627,
+      "population_stdev": 0.36978674537087,
+      "min": 0.0,
+      "max": 0.8896586755325182
+    },
+    "percent_gain": {
+      "denominator": 8,
+      "mean": 4.704081587153245,
+      "population_stdev": 3.093241760637291,
+      "min": 0.0,
+      "max": 8.447500869030224
+    },
+    "initial_rooms": {
+      "denominator": 15,
+      "mean": 6.8,
+      "population_stdev": 0.4,
+      "min": 6,
+      "max": 7
+    },
+    "final_rooms": {
+      "denominator": 15,
+      "mean": 6.933333333333334,
+      "population_stdev": 0.24944382578492943,
+      "min": 6,
+      "max": 7
+    },
+    "initial_graph": {
+      "denominator": 15,
+      "mean": 6.066666666666666,
+      "population_stdev": 2.0154955277107964,
+      "min": 1,
+      "max": 7
+    },
+    "final_graph": {
+      "denominator": 15,
+      "mean": 6.2,
+      "population_stdev": 2.039607805437114,
+      "min": 1,
+      "max": 7
+    },
+    "attempted": {
+      "denominator": 20,
+      "mean": 100.05,
+      "population_stdev": 114.84793206671159,
+      "min": 0,
+      "max": 400
+    },
+    "accepted": {
+      "denominator": 20,
+      "mean": 86.1,
+      "population_stdev": 96.49917098089496,
+      "min": 0,
+      "max": 340
+    },
+    "evaluations": {
+      "denominator": 20,
+      "mean": 99.85,
+      "population_stdev": 113.68609193740456,
+      "min": 0,
+      "max": 398
+    },
+    "seconds": {
+      "denominator": 20,
+      "mean": 0.4954146149859298,
+      "population_stdev": 0.6323274776287717,
+      "min": 6.900052540004253e-06,
+      "max": 2.2955004000104964
+    }
+  }
+}

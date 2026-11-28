@@ -1,0 +1,4 @@
+UNPLAYABLE | budget_exhausted_without_playable_design | seed=42 | case=blocked
+Initial score=0.0 | best score=0.0
+Graph feasibility: {'possible': True, 'reachable_nodes': [0, 1, 2, 3, 4, 5, 6], 'unreachable_nodes': [], 'possible_edges': [(0, 1), (1, 2), (1, 4), (2, 3), (2, 4), (2, 5), (3, 5), (3, 6), (4, 5)]}
+   1 {'action': 'enemy_type', 'room': 2, 'enemy_index': 1, 'from': 'bird', 'to': 'snake'} | accepted | candidate=0.0000 current=0.0000 best=0.0000 | BFS 6/7 rooms graph=7/7 | cached=False neutral=True

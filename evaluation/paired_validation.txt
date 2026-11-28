@@ -1,0 +1,9 @@
+blocked42 identical except elapsed and feasibility: True
+blocked_budget1 identical except elapsed and feasibility: True
+impossible42 identical except elapsed and feasibility: False
+impossible7 identical except elapsed and feasibility: False
+minimum_grid identical except elapsed and feasibility: True
+normal123 identical except elapsed and feasibility: True
+normal42 identical except elapsed and feasibility: True
+normal7 identical except elapsed and feasibility: True
+unsupported identical except elapsed and feasibility: True

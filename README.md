@@ -1,43 +1,78 @@
-﻿# AI Dungeon Architect | U0-HW-11
+﻿# AI Dungeon Architect | U0-HW-13 Final Agent Project
 
-A classical AI agent that generates and optimizes seven-room roguelike dungeons with simulated annealing. It runs offline with the Python standard library.
+AI Dungeon Architect generates and revises seven-room roguelike dungeon proposals for an independent Godot developer. It seeks navigable room layouts and better scores for route variety, enemy placement, and dungeon pacing. The Python agent runs offline and exports layouts for inspection.
 
-## Setup and commands
+## Setup and reproduction
 
-From the repository root, use Python 3.10 or newer. No installation step is required.
+Run from the repository root with Python 3.10 or newer. The agent, tests, and final evaluator use the standard library. The recorded environment used CPython 3.14.7 on Windows 11.
 
 ```powershell
 python --version
+python architect.py --case supported --seed 42 --steps 400 --grid-size 28 --output result.json
+python architect.py --case disconnected --seed 42 --steps 120 --grid-size 28 --output result.json
 python -m unittest -v
-python architect.py --seed 42 --steps 400 --output result.json
-python architect.py --case blocked --seed 42 --steps 400 --output blocked.json --trace blocked.txt
-python measure_baseline.py
+python -m final_evaluation.run
 ```
 
-See [baseline reproduction](baseline/README.md) for every fixed configuration and [the submission report](VERTICAL_SLICE_REPORT.md) for measured results.
+The last command regenerates the final artifacts and runs the tests again into a retained log. It returns exit code 1 for the recorded suite because two runs missed their predeclared quality-improvement goal. Inspect the [evaluation log](final_evaluation/evaluation.log) and [test log](final_evaluation/test.log) for the separate results. The original `vertical_slice.py` CLI alias still works. The [HW-12 runner and nine configurations](README_HW12.md) and the [HW-11 baseline](baseline/README.md) remain available.
 
-## Environment, agent, and decision policy
+## PEAS and agent architecture
 
-The original environment has one start, four enemy rooms, one treasure, and one miniboss room. Each room is a 9×9 grid with an entrance at (0, 4), an exit at (8, 4), walls, and typed snake and bird placements. A seven-node undirected graph connects the rooms. The seed controls generation, mutation proposals, and annealing draws. Each run pins the grid and selects a generated or fixture-modified initial dungeon.
+| PEAS element | Implementation |
+|---|---|
+| Performance | Room and graph navigability, route length, geometry, enemy placement, map pacing, and search effort |
+| Environment | Seven nodes in an undirected graph, with one start, four enemy rooms, one treasure room, and one miniboss room. Each room has its own discrete floor, door, wall, and enemy coordinates. |
+| Actuators | Toggle obstacles or optional graph edges, move or retype an enemy, swap treasure and enemy room roles, regenerate a footprint and sometimes its dimensions, and accept or reject proposed mutations |
+| Sensors | Tile and enemy occupancy, shape and dimensions, room path results, graph reachability and distances, and the heuristic scores |
 
-The agent observes tile BFS outcomes and shortest-path lengths, graph BFS reachability and distances, enemy spacing and type diversity, distance from the spawn door, wall density, and room type. It can toggle a wall, move an enemy, switch an enemy's type, swap the treasure room with an enemy room, or toggle one of three optional graph edges. Door and occupied tiles are excluded from wall placement. When a room is blocked, half of wall proposals target removal in a randomly selected blocked room. All moves use the same mutation operators in all cases.
+```mermaid
+flowchart LR
+    I["Seed, fixture, canvas cap, budget"] --> V["Validate inputs"]
+    V --> G["Generate initial dungeon"]
+    G --> F["BFS over existing and addable edges"]
+    F -->|Structurally possible| S["Current state and best-so-far"]
+    S --> M["Propose a mutation"]
+    M --> B["Room and graph BFS + heuristic scoring"]
+    B --> A["Annealing decision and best-state update"]
+    A -->|Budget remains| S
+    A -->|Budget spent| O["Return best state and evidence"]
+    F -->|Required node unreachable| O
+    V -->|Invalid input| O
+```
 
-The objective weights room quality at 72% and map quality at 28%. Room quality retains HW-10's route interest, wall density, and enemy placement terms. Map quality uses treasure branching (25%), treasure access before the boss (25%), boss depth (20%), enemy pacing (15%), treasure detour (10%), and mean shortest-path distance between node pairs (5%). The detour is the extra graph distance required to visit treasure en route to the boss. The pair-distance term measures the change in access between rooms.
+The agent keeps the current and best dungeon, a seeded random generator, decision counters, and a cache keyed by equivalent layout states. BFS finds a shortest four-neighbor tile path from entry to exit in each room and counts nodes reachable from the start in the room graph. A candidate must pass both checks to receive a nonzero playable score. On the graph precheck, BFS uses the union of existing and addable edges to identify nodes that permitted mutations can never reach.
 
-The agent evaluates candidates and always accepts improved or tied annealing values. It accepts a lower value with probability exp(delta / temperature), with temperature decreasing across the budget. It tracks the current state and the strongest observed candidate. Unplayable designs score zero in the reported objective. Their annealing value additionally decreases with each unreachable room path or graph node, so progress can guide repair before full playability. Equivalent states reuse their previous evaluation, and true no-ops are skipped. Changed states with tied evaluations remain eligible for exploration.
+The heuristic weights room quality at 72% and map quality at 28%. It rewards route length near a target, obstacle density, footprint variety, enemy placement proxies, treasure branching, and progression toward the miniboss. Simulated annealing accepts changed states with higher or equal search energy and accepts lower-energy states with probability `exp(delta / temperature)`. The temperature falls across the budget. For unplayable layouts the energy penalizes missing room paths and unreachable nodes, giving partial repairs a search signal. Equivalent layouts reuse scores, true no-ops are skipped, and the best observed state is retained independently of the current state.
 
-## Outcomes and evidence
+## Inputs, outputs, and terminal behavior
 
-| Status | Condition | Exit code |
+Use an integer seed, a budget of 1–10,000 proposals, and a canvas cap of 16–64 (default 28). Cases are `supported`, `blocked`, `disconnected`, `impossible`, and `unsupported`. The last case exercises input rejection. The disconnected fixture isolates room 4 while retaining addable links that can repair it.
+
+| Status | Reason | CLI exit |
 |---|---|---:|
-| SUCCESS | Every room has an entrance-to-exit BFS path, and every node is reachable from the start | 0 |
-| UNPLAYABLE | The search budget ended without finding a state that meets both BFS requirements | 1 |
-| INVALID_INPUT | The seed is malformed, the budget is outside 1–10,000, the grid size is unsupported, or the case is unknown or declared unsupported | 2 |
+| `SUCCESS` | `budget_exhausted_with_playable_design` | 0 |
+| `UNPLAYABLE` | `structurally_unreachable_under_allowed_edges` or `budget_exhausted_without_playable_design` | 1 |
+| `INVALID_INPUT` | `seed_must_be_an_integer`, `steps_must_be_1_to_10000`, `grid_size_must_be_16_to_64`, `unknown_case`, or `unsupported_requested_environment` | 2 |
 
-The console prints a summary, graph connections, and two ASCII room samples when a dungeon exists. The JSON at `--output` records the configuration, initial and returned state, scores, terminal reason, runtime, and every decision. Each decision includes mutation parameters and proposed effects, candidate BFS and quality metrics, temperature, acceptance probability and draw where applicable, current and best scores, evaluation cache use, and score or annealing ties. The action catalog appears at the result level. `--trace` writes a readable decision log. Fixed seeds reproduce decisions and layouts on the same Python runtime. Elapsed time varies by machine and run.
+`--output` writes JSON with the configuration, status and reason, scores and navigability, initial and best layouts, mutation counters, runtime, and per-step proposals and decisions. Room records include floor, interior and boundary walls, typed enemies, dimensions, shape, and door coordinates. The CLI prints a summary and ASCII room samples. Supply `--trace trace.txt` for a readable decision log. An unplayable result includes its best diagnostic layout. Invalid input yields null layouts and scores, with zero evaluations. Fixed seeds reproduce decisions in the recorded Python environment. Runtime includes validation, generation, search and result construction, with disk output outside the timer.
 
-## Changes since U0-HW-10 and limitations
+## Final evaluation
 
-HW-11 uses the original generator, room and graph model, BFS implementation, rating scheme, renderers, and simulated annealing policy as its foundation. It adds explicit graph and tile playability, repair-aware proposals, route-sensitive graph terms, cached evaluations, terminal statuses, and full decision evidence. The original command and report-consumed JSON fields still work. `vertical_slice.py` forwards to the same CLI.
+| Metric | Observed |
+|---|---:|
+| Automated tests passed | 21/21 |
+| Generation cases returning playable layouts | 12/13 (92.3%) |
+| Generation cases meeting the full task goal | 10/13 (76.9%) |
+| Expected failure outcomes handled correctly | 8/8 (100%) |
+| All task goals met | 17/20 (85.0%) |
+| Predeclared expectations met | 18/20 (90.0%) |
 
-The score uses design proxies for fairness. Enemies do not block BFS or simulate combat, and the miniboss room uses regular enemies as placeholders. Room doors are independent of graph edges, the graph template and grid size are fixed, and the CLI accepts seeded generation and named fixtures. The impossible fixture consumes the full budget even though no action can restore its missing required edge. The bench covers five configurations with two normal seeds.
+The full generation goal included a strict score increase. Seed 7 and seed −17 at 120 steps stayed playable and tied their starting scores. The one-step blocked case stayed at 6/7 navigable rooms. At 400 steps with the same seed and canvas cap, room 0 recovered at proposal 47 and the final score reached 0.8762. Both repairable disconnected cases reached all seven nodes. Both impossible cases stopped after one diagnostic evaluation and zero mutations.
+
+Across the 15 scored cases, mean heuristic quality rose from 0.4393 to 0.6897, a mean absolute gain of 0.2503. Mean relative gain was 4.70% across the eight nonzero starts. Across all 20 cases, mean runtime was 0.4954 s and mean score evaluations were 99.85. These mixed-case means include expected failures. See the [case definitions](final_evaluation/cases.json), [CSV](final_evaluation/summary.csv), [JSON summary](final_evaluation/summary.json), [raw results](final_evaluation/raw/), [traces](final_evaluation/traces/), and [final report evidence](FINAL_REPORT_EVIDENCE.md).
+
+## Design deviations, limitations, and recommendation
+
+The original design used fixed 9×9 rooms. The retained agent samples rectangular bounds and six footprints (rectangle, L, T, cross, chambers, cavern), exports explicit floor and perimeter coordinates, and adds a shape mutation. The seven-node graph still uses a template with three optional links. Tile BFS checks a single entry-to-exit route in each room, and graph edges have no verified mapping to physical door transitions. Enemies are placement markers for scoring. Combat, damage, health loss, miniboss mechanics, and Godot imports and gameplay remain unverified or unimplemented. The focused 20-case suite compares starting and best states and exercises terminal behavior. The original three-way comparison with unfiltered and reject-and-resample generators across at least 30 seeds remains outstanding.
+
+**Revise before gameplay deployment.** Use the Python agent for candidate generation and manual design review. BFS and the recorded traces support that use. Human fairness, combat beatability, and in-engine traversability require separate validation before shipping generated layouts.

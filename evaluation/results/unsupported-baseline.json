@@ -1,0 +1,33 @@
+{
+  "case": "unsupported",
+  "seed": 42,
+  "steps": 400,
+  "grid_size": 28,
+  "room_count": 7,
+  "available_actions": [
+    "wall",
+    "enemy_pos",
+    "enemy_type",
+    "swap_kind",
+    "edge",
+    "shape"
+  ],
+  "status": "INVALID_INPUT",
+  "success": false,
+  "initial_dungeon": null,
+  "dungeon": null,
+  "initial_score": null,
+  "best_score": null,
+  "initial": null,
+  "best": null,
+  "accepted": 0,
+  "attempted_mutations": 0,
+  "evaluations": 0,
+  "trace": [],
+  "neutral_mutations": 0,
+  "score_neutral_mutations": 0,
+  "repeat_mutations": 0,
+  "no_ops": 0,
+  "reason": "unsupported_requested_environment",
+  "elapsed_seconds": 1.5300000086426735e-05
+}

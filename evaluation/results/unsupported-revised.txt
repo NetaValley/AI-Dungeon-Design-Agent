@@ -1,0 +1,2 @@
+INVALID_INPUT | unsupported_requested_environment | seed=42 | case=unsupported
+Initial score=None | best score=None

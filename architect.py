@@ -8,21 +8,41 @@ from time import perf_counter
 import random
 from collections import deque
 
-SIZE = 9
+SIZE = 9  # Legacy-room fallback for callers that provide only walls.
+DEFAULT_GRID_SIZE = 28
+MIN_GRID_SIZE = 16
+MAX_GRID_SIZE = 64
+ROOM_SHAPES = ('rectangle', 'L', 'T', 'cross', 'chambers', 'cavern')
 ENTRY = (0, 4)
 EXIT = (8, 4)
 START, BOSS = 0, 6
 BASE_EDGES = {(0, 1), (1, 2), (2, 3), (3, 6), (1, 4), (3, 5)}
 OPTIONAL_EDGES = ((2, 4), (2, 5), (4, 5))
 ENEMY_TYPES = ('snake', 'bird')
-ACTIONS = ('wall', 'enemy_pos', 'enemy_type', 'swap_kind', 'edge')
-CASES = ('supported', 'blocked', 'impossible', 'unsupported')
+ACTIONS = ('wall', 'enemy_pos', 'enemy_type', 'swap_kind', 'edge', 'shape')
+CASES = ('supported', 'blocked', 'impossible', 'unsupported', 'disconnected')
 
 
-def neighbors(p):
+def dimensions(room):
+    return room.get('width', SIZE), room.get('height', SIZE)
+
+
+def entrances(room):
+    width, height = dimensions(room)
+    return ((0, height // 2), (width - 1, height // 2)) if 'floor' in room else (ENTRY, EXIT)
+
+
+def walkable_floor(room):
+    if 'floor' in room:
+        return set(map(tuple, room['floor']))
+    width, height = dimensions(room)
+    return {(x, y) for y in range(height) for x in range(width)}
+
+
+def neighbors(p, width=SIZE, height=SIZE):
     x, y = p
     for q in ((x + 1, y), (x - 1, y), (x, y + 1), (x, y - 1)):
-        if 0 <= q[0] < SIZE and 0 <= q[1] < SIZE:
+        if 0 <= q[0] < width and 0 <= q[1] < height:
             yield q
 
 
@@ -31,41 +51,136 @@ def distance(a, b):
 
 
 def shortest_path(room):
+    floor = walkable_floor(room)
     blocked = set(map(tuple, room['walls']))
-    if ENTRY in blocked or EXIT in blocked:
+    entry, exit_ = entrances(room)
+    if entry not in floor or exit_ not in floor or entry in blocked or exit_ in blocked:
         return []
-    q = deque([ENTRY])
-    prev = {ENTRY: None}
+    width, height = dimensions(room)
+    q = deque([entry])
+    prev = {entry: None}
     while q:
         cur = q.popleft()
-        if cur == EXIT:
+        if cur == exit_:
             path = []
             while cur is not None:
                 path.append(cur)
                 cur = prev[cur]
             return list(reversed(path))
-        for nxt in neighbors(cur):
-            if nxt not in blocked and nxt not in prev:
+        for nxt in neighbors(cur, width, height):
+            if nxt in floor and nxt not in blocked and nxt not in prev:
                 prev[nxt] = cur
                 q.append(nxt)
     return []
 
 
-def random_room(rng, kind):
-    walls = []
-    for y in range(SIZE):
-        for x in range(SIZE):
-            if (x, y) not in (ENTRY, EXIT) and rng.random() < 0.19:
-                walls.append((x, y))
-    free = [(x, y) for y in range(SIZE) for x in range(SIZE)
-            if (x, y) not in walls and (x, y) not in (ENTRY, EXIT)]
-    rng.shuffle(free)
+def carve_rectangle(floor, x0, y0, x1, y1):
+    floor.update((x, y) for y in range(max(1, y0), y1)
+                 for x in range(max(1, x0), x1))
+
+
+def generate_floor(rng, width, height, shape):
+    """Construct one irregular connected room, including both lateral doorways."""
+    cx, cy = width // 2, height // 2
+    floor = set()
+    if shape == 'rectangle':
+        carve_rectangle(floor, 1, 1, width - 1, height - 1)
+    elif shape == 'L':
+        carve_rectangle(floor, 1, 1, rng.randint(cx, width - 4), height - 1)
+        carve_rectangle(floor, 1, rng.randint(2, cy), width - 1, height - 1)
+    elif shape == 'T':
+        carve_rectangle(floor, 1, 1, width - 1, rng.randint(4, cy + 1))
+        carve_rectangle(floor, cx - 3, 1, cx + 4, height - 1)
+    elif shape == 'cross':
+        carve_rectangle(floor, 1, cy - 3, width - 1, cy + 4)
+        carve_rectangle(floor, cx - 3, 1, cx + 4, height - 1)
+    elif shape == 'chambers':
+        # Two large chambers, connected by a horizontal corridor.
+        split = cx
+        carve_rectangle(floor, 1, rng.randint(2, 4), split - 2, height - rng.randint(2, 4))
+        carve_rectangle(floor, split + 2, rng.randint(2, 4), width - 1, height - rng.randint(2, 4))
+        carve_rectangle(floor, split - 3, cy - 2, split + 4, cy + 3)
+    elif shape == 'cavern':
+        # Radially perturbed ellipse, followed by smoothing through local variation.
+        radius = [rng.uniform(0.75, 1.12) for _ in range(16)]
+        for y in range(1, height - 1):
+            for x in range(1, width - 1):
+                angle = math.atan2((y - cy) / (height / 2), (x - cx) / (width / 2))
+                t = (angle + math.pi) * len(radius) / (2 * math.pi)
+                low = int(t) % len(radius)
+                blend = t - int(t)
+                r = radius[low] * (1 - blend) + radius[(low + 1) % len(radius)] * blend
+                ell = math.hypot((x - cx) / max(1, width * 0.47), (y - cy) / max(1, height * 0.47))
+                if ell < r:
+                    floor.add((x, y))
+    else:
+        raise ValueError(f'unknown room shape: {shape}')
+
+    # Door approach lanes: guarantee each door joins the main corridor.
+    floor.update((x, cy) for x in range(width))
+    for x in range(0, min(5, width)):
+        floor.update((x, y) for y in range(max(1, cy - 1), min(height - 1, cy + 2)))
+    for x in range(max(0, width - 5), width):
+        floor.update((x, y) for y in range(max(1, cy - 1), min(height - 1, cy + 2)))
+    # Door cells lie on the outer bounding boundary; interior floor is irregular.
+    return sorted(floor)
+
+
+def boundary_walls(room):
+    """Return wall coordinates directly outside the exposed walkable footprint.
+
+    Boundary walls are structural geometry, distinct from the interior obstacle
+    coordinates in room['walls']. Door cells remain traversable and unblocked.
+    Coordinates can be -1 or equal to width/height along the outside border.
+    """
+    floor = walkable_floor(room)
+    entry, exit_ = entrances(room)
+    doors = {entry, exit_}
+    boundary = set()
+    for x, y in floor:
+        for dx, dy in ((0, -1), (0, 1), (-1, 0), (1, 0)):
+            neighbor = (x + dx, y + dy)
+            if neighbor not in floor and neighbor not in doors:
+                boundary.add(neighbor)
+    return boundary
+
+
+def room_free_positions(room):
+    blocked = set(map(tuple, room['walls']))
+    return sorted(walkable_floor(room) - blocked - set(entrances(room)))
+
+
+def populate_enemies(rng, room, kind):
+    choices = room_free_positions(room)
+    entry, exit_ = entrances(room)
+    choices = [p for p in choices if distance(p, entry) >= 3 and distance(p, exit_) >= 2]
+    rng.shuffle(choices)
     count = {'start': 0, 'treasure': 0, 'enemy': 4, 'miniboss': 2}[kind]
-    enemies = [{'pos': p, 'type': ENEMY_TYPES[i % 2]} for i, p in enumerate(free[:count])]
-    return {'walls': walls, 'enemies': enemies}
+    room['enemies'] = [{'pos': p, 'type': ENEMY_TYPES[i % 2]} for i, p in enumerate(choices[:count])]
 
 
-def random_dungeon(rng):
+def random_room(rng, kind, grid_size=DEFAULT_GRID_SIZE, shape=None):
+    # Width and height are independent; the input grid size is a maximum, not a forced size.
+    low = max(16, grid_size // 2 + 2)
+    width, height = rng.randint(low, grid_size), rng.randint(low, grid_size)
+    shape = shape or rng.choice(ROOM_SHAPES)
+    room = {'shape': shape, 'width': width, 'height': height,
+            'floor': generate_floor(rng, width, height, shape),
+            'walls': [], 'enemies': []}
+    floor = walkable_floor(room)
+    protected = set()
+    cy = height // 2
+    for x in range(width):
+        protected.update((x, y) for y in range(max(0, cy - 1), min(height, cy + 2)))
+    candidates = sorted(floor - protected)
+    rng.shuffle(candidates)
+    count = int(len(floor) * rng.uniform(0.045, 0.12))
+    room['walls'] = sorted(candidates[:count])
+    populate_enemies(rng, room, kind)
+    return room
+
+
+def random_dungeon(rng, grid_size=DEFAULT_GRID_SIZE):
     kinds = {0: 'start', 6: 'miniboss'}
     treasure = rng.choice((1, 2, 3, 4, 5))
     for i in range(1, 6):
@@ -74,8 +189,8 @@ def random_dungeon(rng):
     for edge in OPTIONAL_EDGES:
         if rng.random() < 0.35:
             edges.add(edge)
-    return {'kinds': kinds, 'edges': edges,
-            'rooms': {i: random_room(rng, kinds[i]) for i in range(7)}}
+    return {'kinds': kinds, 'edges': edges, 'grid_size': grid_size,
+            'rooms': {i: random_room(rng, kinds[i], grid_size) for i in range(7)}}
 
 
 def graph_distance(edges, start):
@@ -94,36 +209,56 @@ def graph_distance(edges, start):
     return d, adj
 
 
+def graph_feasibility(dungeon):
+    """Necessary reachability condition under all permitted edge mutations."""
+    possible_edges = dungeon['edges'] | set(OPTIONAL_EDGES)
+    reachable, _ = graph_distance(possible_edges, START)
+    missing = sorted(set(dungeon['kinds']) - set(reachable))
+    return {'possible': not missing, 'reachable_nodes': sorted(reachable),
+            'unreachable_nodes': missing, 'possible_edges': sorted(possible_edges)}
+
+
 def score_room(room, kind):
     path = shortest_path(room)
+    floor = walkable_floor(room)
+    width, height = dimensions(room)
+    obstacles = set(map(tuple, room['walls']))
+    entry, exit_ = entrances(room)
     if not path:
         return 0.0, {'reachable': False, 'path_length': None}
     length = len(path) - 1
-    # A straight 8-step hallway gets a low interest score. Extremely long detours also score poorly.
-    route_interest = max(0.0, 1.0 - abs(length - 14) / 14)
-    wall_fraction = len(room['walls']) / (SIZE * SIZE - 2)
-    geometry = max(0.0, 1.0 - abs(wall_fraction - 0.19) / 0.19)
+    # Preserve old scoring categories, scaling desired route length by room width.
+    target_length = max(14, int(width * 1.5))
+    route_interest = max(0.0, 1.0 - abs(length - target_length) / target_length)
+    wall_fraction = len(obstacles) / max(1, len(floor) - 2)
+    geometry = max(0.0, 1.0 - abs(wall_fraction - 0.10) / 0.15)
+    # Distinguish room footprint complexity from interior obstacle density.
+    footprint_ratio = len(floor) / (width * height)
+    shape_variety = min(1.0, max(0.0, (1.0 - footprint_ratio) / 0.55))
     enemies = room['enemies']
     spacing = spawn_safety = diversity = 0.0
     if kind in ('start', 'treasure'):
-        # Noncombat rooms must not have enemies in this prototype.
         enemy_quality = 1.0 if not enemies else 0.0
     else:
         positions = [tuple(e['pos']) for e in enemies]
         pair_distances = [distance(a, b) for i, a in enumerate(positions)
                           for b in positions[i+1:]]
-        spacing = (sum(min(d / 4, 1.0) for d in pair_distances) / len(pair_distances)
+        spacing = (sum(min(d / 5, 1.0) for d in pair_distances) / len(pair_distances)
                    if pair_distances else 0.0)
         diversity = len(set(e['type'] for e in enemies)) / len(ENEMY_TYPES)
-        # Spawn camping is a proxy for unfair pressure, not a combat simulation.
-        spawn_safety = sum(1 for p in positions if distance(p, ENTRY) >= 3) / max(1, len(positions))
+        spawn_safety = sum(1 for p in positions if distance(p, entry) >= 3) / max(1, len(positions))
         expected = 2 if kind == 'miniboss' else 4
         count_match = max(0, 1 - abs(len(enemies) - expected) / expected)
         enemy_quality = 0.3 * spacing + 0.25 * diversity + 0.3 * spawn_safety + 0.15 * count_match
-    result = 0.3 * route_interest + 0.2 * geometry + 0.5 * enemy_quality
+    # Existing room measures preserved, plus a footprint shape score.
+    result = 0.27 * route_interest + 0.18 * geometry + 0.45 * enemy_quality + 0.10 * shape_variety
     return result, {'reachable': True, 'path_length': length,
                     'route_interest': round(route_interest, 3),
                     'geometry': round(geometry, 3),
+                    'shape_variety': round(shape_variety, 3),
+                    'shape': room.get('shape', 'rectangle'),
+                    'width': width, 'height': height,
+                    'floor_tiles': len(floor), 'obstacle_tiles': len(obstacles),
                     'enemy_quality': round(enemy_quality, 3),
                     'enemy_spacing': round(spacing, 3) if enemies else None,
                     'spawn_safety': round(spawn_safety, 3) if enemies else None,
@@ -174,14 +309,13 @@ def score_dungeon(dungeon):
 
 
 def free_tiles(room):
-    occupied = set(room['walls']) | {tuple(enemy['pos']) for enemy in room['enemies']}
-    return [(x, y) for y in range(SIZE) for x in range(SIZE)
-            if (x, y) not in occupied and (x, y) not in (ENTRY, EXIT)]
+    occupied = set(map(tuple, room['walls'])) | {tuple(enemy['pos']) for enemy in room['enemies']}
+    return sorted(walkable_floor(room) - occupied - set(entrances(room)))
 
 
 def propose(dungeon, rng, percepts):
     out = copy.deepcopy(dungeon)
-    action = rng.choice(('wall', *ACTIONS))
+    action = rng.choice(ACTIONS)
     if action == 'edge':
         edge = rng.choice(OPTIONAL_EDGES)
         added = edge not in out['edges']
@@ -193,23 +327,42 @@ def propose(dungeon, rng, percepts):
         b = rng.choice([i for i in range(1, 6) if i != a])
         old_enemies = out['rooms'][b]['enemies']
         out['kinds'][a], out['kinds'][b] = 'enemy', 'treasure'
-        free = free_tiles(out['rooms'][a])
-        rng.shuffle(free)
-        enemies = [{'pos': p, 'type': ENEMY_TYPES[j % 2]} for j, p in enumerate(free[:4])]
-        out['rooms'][a]['enemies'] = enemies
+        populate_enemies(rng, out['rooms'][a], 'enemy')
+        enemies = out['rooms'][a]['enemies']
         out['rooms'][b]['enemies'] = []
         return out, {'action': action, 'previous_treasure': a, 'new_treasure': b,
                      'removed_enemies': old_enemies, 'added_enemies': enemies}
 
+    if action == 'shape':
+        i = rng.randrange(7)
+        room = out['rooms'][i]
+        old = room.get('shape', 'rectangle')
+        shape = rng.choice([shape for shape in ROOM_SHAPES if shape != old])
+        width, height = dimensions(room)
+        # Occasionally vary dimensions as well as shape, within the original canvas.
+        max_grid = out.get('grid_size', DEFAULT_GRID_SIZE)
+        low = max(MIN_GRID_SIZE, max_grid // 2 + 2)
+        if rng.random() < 0.35 or min(width, height) < MIN_GRID_SIZE:
+            width, height = rng.randint(low, max_grid), rng.randint(low, max_grid)
+        room['width'], room['height'], room['shape'] = width, height, shape
+        room['floor'] = generate_floor(rng, width, height, shape)
+        allowed = walkable_floor(room) - set(entrances(room))
+        room['walls'] = sorted(set(map(tuple, room['walls'])) & allowed)
+        populate_enemies(rng, room, out['kinds'][i])
+        return out, {'action': 'shape', 'room': i, 'from': old, 'to': shape,
+                     'width': width, 'height': height}
+
     if action == 'wall':
         blocked = [i for i, detail in percepts['rooms'].items() if not detail['reachable']]
-        repair = bool(blocked) and rng.random() < 0.5
+        repair = bool(blocked) and rng.random() < 0.7
         i = int(rng.choice(blocked)) if repair else rng.randrange(7)
         room = out['rooms'][i]
         walls = room['walls']
         free = free_tiles(room)
-        keep_treasure_capacity = out['kinds'][i] == 'treasure' and len(free) <= 4
-        options = walls if (repair and walls) or keep_treasure_capacity else walls + free
+        # Do not block outer entrances or replace enemy positions with obstacles.
+        options = walls if (repair and walls) else walls + free
+        if not options:
+            return out, {'action': action, 'room': i, 'no_op': 'no_valid_tile'}
         position = rng.choice(sorted(options))
         added = position not in walls
         if added:
@@ -219,7 +372,10 @@ def propose(dungeon, rng, percepts):
         return out, {'action': action, 'room': i, 'position': position, 'added': added,
                      'repair_biased': repair}
 
-    i = rng.choice([i for i, room in out['rooms'].items() if room['enemies']])
+    occupied_rooms = [i for i, room in out['rooms'].items() if room['enemies']]
+    if not occupied_rooms:
+        return out, {'action': action, 'no_op': 'no_enemies'}
+    i = rng.choice(occupied_rooms)
     room = out['rooms'][i]
     index = rng.randrange(len(room['enemies']))
     enemy = room['enemies'][index]
@@ -245,7 +401,9 @@ def mutate(dungeon, rng):
 
 def state_key(dungeon):
     return (tuple(sorted(dungeon['edges'])),
-            tuple((dungeon['kinds'][i], tuple(sorted(room['walls'])),
+            tuple((dungeon['kinds'][i], room.get('shape'), dimensions(room),
+                   tuple(sorted(map(tuple, room.get('floor', [])))),
+                   tuple(sorted(map(tuple, room['walls']))),
                    tuple(sorted((tuple(enemy['pos']), enemy['type']) for enemy in room['enemies'])))
                   for i, room in sorted(dungeon['rooms'].items())))
 
@@ -315,15 +473,34 @@ def optimize(dungeon, rng, steps):
 
 
 def render_room(room):
-    walls = set(map(tuple, room['walls']))
+    """ASCII preview with structural perimeter walls and interior obstacles.
+
+    I/O are doors, # is any wall, + is the BFS route, and whitespace is void.
+    Includes a one-cell margin to show exterior walls around the entire shape.
+    """
+    width, height = dimensions(room)
+    floor = walkable_floor(room)
+    obstacles = set(map(tuple, room['walls']))
+    perimeter = boundary_walls(room)
     enemies = {tuple(e['pos']): 'S' if e['type'] == 'snake' else 'B' for e in room['enemies']}
     path = set(shortest_path(room))
+    entry, exit_ = entrances(room)
     lines = []
-    for y in range(SIZE):
+    for y in range(-1, height + 1):
         row = ''
-        for x in range(SIZE):
+        for x in range(-1, width + 1):
             p = (x, y)
-            row += 'I' if p == ENTRY else 'O' if p == EXIT else '#' if p in walls else enemies.get(p, '+' if p in path else '.')
+            if p == entry:
+                char = 'I'
+            elif p == exit_:
+                char = 'O'
+            elif p in obstacles or p in perimeter:
+                char = '#'
+            elif p not in floor:
+                char = ' '
+            else:
+                char = enemies.get(p, '+' if p in path else '.')
+            row += char
         lines.append(row)
     return '\n'.join(lines)
 
@@ -331,10 +508,13 @@ def render_room(room):
 def as_json(dungeon):
     return {'kinds': {str(i): kind for i, kind in dungeon['kinds'].items()},
             'edges': sorted([list(e) for e in dungeon['edges']]),
-            'rooms': {str(i): room for i, room in dungeon['rooms'].items()}}
+            'rooms': {str(i): {**room, 'entry': list(entrances(room)[0]),
+                                'exit': list(entrances(room)[1]),
+                                'boundary_walls': [list(p) for p in sorted(boundary_walls(room))]}
+                      for i, room in dungeon['rooms'].items()}}
 
 
-def run_case(case='supported', seed=42, steps=400, grid_size=SIZE):
+def run_case(case='supported', seed=42, steps=400, grid_size=DEFAULT_GRID_SIZE):
     start_time = perf_counter()
     result = {'case': case, 'seed': seed, 'steps': steps, 'grid_size': grid_size,
               'room_count': 7, 'available_actions': ACTIONS, 'status': 'INVALID_INPUT',
@@ -347,27 +527,36 @@ def run_case(case='supported', seed=42, steps=400, grid_size=SIZE):
         result['reason'] = 'seed_must_be_an_integer'
     elif type(steps) is not int or not 1 <= steps <= 10000:
         result['reason'] = 'steps_must_be_1_to_10000'
-    elif type(grid_size) is not int or grid_size != SIZE:
-        result['reason'] = 'only_9_by_9_grids_are_supported'
+    elif type(grid_size) is not int or not MIN_GRID_SIZE <= grid_size <= MAX_GRID_SIZE:
+        result['reason'] = 'grid_size_must_be_16_to_64'
     elif case not in CASES:
         result['reason'] = 'unknown_case'
     elif case == 'unsupported':
         result['reason'] = 'unsupported_requested_environment'
     else:
         rng = random.Random(seed)
-        initial = random_dungeon(rng)
+        initial = random_dungeon(rng, grid_size)
         if case == 'blocked':
-            # Keep the generated dungeon and seal the start with a vertical wall.
-            initial['rooms'][START]['walls'] = sorted(
-                set(initial['rooms'][START]['walls']) | {(4, y) for y in range(SIZE)})
+            room = initial['rooms'][START]
+            width, height = dimensions(room)
+            barrier_x = width // 2
+            room['walls'] = sorted(set(map(tuple, room['walls'])) |
+                                   (walkable_floor(room) & {(barrier_x, y) for y in range(height)}))
+            # Wall barriers cannot overlap enemies.
+            room['enemies'] = [e for e in room['enemies'] if tuple(e['pos']) not in room['walls']]
         elif case == 'impossible':
-            # No optional edge touches the start node.
             initial['edges'].remove((0, 1))
-        best, evidence = search(initial, rng, steps)
+        elif case == 'disconnected':
+            # Room 4 can be reconnected through either allowed optional edge.
+            initial['edges'] = BASE_EDGES - {(1, 4)}
+        feasibility = graph_feasibility(initial)
+        result['graph_feasibility'] = feasibility
+        best, evidence = search(initial, rng, steps if feasibility['possible'] else 0)
         result.update(evidence, initial_dungeon=as_json(initial), dungeon=as_json(best))
         result['success'] = evidence['best']['playable']
         result['status'] = 'SUCCESS' if result['success'] else 'UNPLAYABLE'
-        result['reason'] = ('budget_exhausted_with_playable_design' if result['success']
+        result['reason'] = ('structurally_unreachable_under_allowed_edges' if not feasibility['possible']
+                            else 'budget_exhausted_with_playable_design' if result['success']
                             else 'budget_exhausted_without_playable_design')
     result['elapsed_seconds'] = perf_counter() - start_time
     return result
@@ -376,6 +565,8 @@ def run_case(case='supported', seed=42, steps=400, grid_size=SIZE):
 def trace_text(result):
     lines = [f"{result['status']} | {result['reason']} | seed={result['seed']} | case={result['case']}",
              f"Initial score={result['initial_score']} | best score={result['best_score']}"]
+    if 'graph_feasibility' in result:
+        lines.append(f"Graph feasibility: {result['graph_feasibility']}")
     for step in result['trace']:
         metrics = step['candidate_metrics']
         decision = 'accepted' if step['accepted'] else 'rejected'
@@ -399,7 +590,7 @@ def main(default_output='result.json'):
     parser.add_argument('--seed', type=cli_integer, default=42)
     parser.add_argument('--steps', type=cli_integer, default=400)
     parser.add_argument('--case', default='supported', help=', '.join(CASES))
-    parser.add_argument('--grid-size', type=cli_integer, default=SIZE)
+    parser.add_argument('--grid-size', type=cli_integer, default=DEFAULT_GRID_SIZE)
     parser.add_argument('--output', type=Path, default=Path(default_output))
     parser.add_argument('--trace', type=Path)
     args = parser.parse_args()
@@ -414,7 +605,7 @@ def main(default_output='result.json'):
         dungeon = result['dungeon']
         print('Dungeon node types:', ', '.join(f'{i}:{kind}' for i, kind in dungeon['kinds'].items()))
         print('Room connections:', dungeon['edges'])
-        print('Legend: I=entrance O=exit #=wall +=shortest path S=snake B=bird')
+        print('Legend: I=entrance O=exit #=wall/obstacle +=shortest path S=snake B=bird; blank=outside room')
         for i in ('1', '6'):
             print(f"ROOM {i} ({dungeon['kinds'][i]})")
             print(render_room(dungeon['rooms'][i]))

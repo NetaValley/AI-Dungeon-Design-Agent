@@ -6,9 +6,10 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import Mock
 
 from architect import (ACTIONS, BASE_EDGES, ENTRY, EXIT, SIZE, acceptance, as_json,
-                       propose, random_dungeon, run_case, score_dungeon, shortest_path)
+                       propose, random_dungeon, run_case, score_dungeon, shortest_path, entrances, walkable_floor, graph_feasibility)
 
 
 class VerticalSliceTests(unittest.TestCase):
@@ -43,9 +44,10 @@ class VerticalSliceTests(unittest.TestCase):
         self.assertFalse(out['initial']['rooms']['0']['reachable'])
         self.assertEqual(out['status'], 'SUCCESS')
         first = next(step for step in out['trace'] if step['candidate_metrics']['playable'])
-        self.assertEqual(first['effect']['action'], 'wall')
+        self.assertIn(first['effect']['action'], ('wall', 'shape'))
         self.assertEqual(first['effect']['room'], 0)
-        self.assertFalse(first['effect']['added'])
+        if first['effect']['action'] == 'wall':
+            self.assertFalse(first['effect']['added'])
         self.assertTrue(first['accepted'])
 
     def test_unplayable_case(self):
@@ -55,6 +57,64 @@ class VerticalSliceTests(unittest.TestCase):
         self.assertFalse(out['best']['graph_connected'])
         self.assertEqual(out['best']['reachable_nodes'], [0])
         self.assertEqual(out['best_score'], 0)
+        self.assertEqual(out['attempted_mutations'], 0)
+        self.assertEqual(out['evaluations'], 1)
+        self.assertEqual(out['graph_feasibility']['unreachable_nodes'], list(range(1, 7)))
+
+    def test_addable_edge_prevents_false_rejection(self):
+        dungeon = random_dungeon(random.Random(42))
+        dungeon['edges'] = set(BASE_EDGES) - {(1, 4)}
+        self.assertTrue(graph_feasibility(dungeon)['possible'])
+
+    def test_disconnected_fixture_repairs_through_an_optional_edge(self):
+        out = run_case(case='disconnected', seed=42, steps=80)
+        self.assertEqual(out['initial']['reachable_nodes'], [0, 1, 2, 3, 5, 6])
+        self.assertTrue(out['graph_feasibility']['possible'])
+        self.assertEqual(out['status'], 'SUCCESS')
+        first = next(step for step in out['trace'] if step['candidate_metrics']['playable'])
+        self.assertEqual(first['effect']['action'], 'edge')
+        self.assertIn(first['effect']['edge'], ((2, 4), (4, 5)))
+        self.assertTrue(first['accepted'])
+
+    def test_shape_mutation_respects_generator_canvas(self):
+        dungeon = random_dungeon(random.Random(42), grid_size=16)
+        _, metrics = score_dungeon(dungeon)
+        rng = Mock(wraps=random.Random(42))
+        rng.choice.side_effect = ['shape', 'T' if dungeon['rooms'][0]['shape'] != 'T' else 'L']
+        rng.randrange.return_value = 0
+        rng.random.return_value = 0.0
+        updated, _ = propose(dungeon, rng, metrics)
+        self.assertEqual((updated['rooms'][0]['width'], updated['rooms'][0]['height']), (16, 16))
+
+    def test_legacy_room_can_change_to_an_irregular_shape(self):
+        dungeon = random_dungeon(random.Random(42))
+        dungeon['rooms'][0] = {'walls': [], 'enemies': []}
+        _, metrics = score_dungeon(dungeon)
+        rng = Mock(wraps=random.Random(42))
+        rng.choice.side_effect = ['shape', 'L']
+        rng.randrange.return_value = 0
+        rng.random.return_value = 0.9
+        updated, _ = propose(dungeon, rng, metrics)
+        self.assertGreaterEqual(updated['rooms'][0]['width'], 16)
+        self.assertTrue(shortest_path(updated['rooms'][0]))
+
+    def test_enemy_action_without_enemies_is_a_no_op(self):
+        dungeon = random_dungeon(random.Random(42))
+        for room in dungeon['rooms'].values():
+            room['enemies'] = []
+        _, metrics = score_dungeon(dungeon)
+        for action in ('enemy_type', 'enemy_pos'):
+            with self.subTest(action=action):
+                rng = Mock()
+                rng.choice.return_value = action
+                candidate, effect = propose(dungeon, rng, metrics)
+                self.assertEqual(candidate, dungeon)
+                self.assertEqual(effect, {'action': action, 'no_op': 'no_enemies'})
+
+    def test_budget_failure_is_not_structural(self):
+        out = run_case(case='blocked', seed=42, steps=1)
+        self.assertTrue(out['graph_feasibility']['possible'])
+        self.assertEqual(out['reason'], 'budget_exhausted_without_playable_design')
 
     def test_unsupported_input(self):
         for kwargs in ({'case': 'unknown'}, {'case': 'unsupported'}, {'steps': 0},
@@ -72,15 +132,16 @@ class VerticalSliceTests(unittest.TestCase):
         _, detail = score_dungeon(original)
         seen = set()
         rng = random.Random(5)
-        for _ in range(50):
+        for _ in range(100):
             updated, effect = propose(original, rng, detail)
             seen.add(effect['action'])
             self.assertTrue(BASE_EDGES <= updated['edges'])
             for i, room in updated['rooms'].items():
                 walls = set(room['walls'])
                 positions = [enemy['pos'] for enemy in room['enemies']]
-                self.assertFalse({ENTRY, EXIT} & (walls | set(positions)))
+                self.assertFalse(set(entrances(room)) & (walls | set(positions)))
                 self.assertFalse(walls & set(positions))
+                self.assertTrue((walls | set(positions)) <= walkable_floor(room))
                 self.assertEqual(len(positions), len(set(positions)))
                 self.assertEqual(len(positions), {'enemy': 4, 'miniboss': 2}.get(updated['kinds'][i], 0))
         self.assertEqual(seen, set(ACTIONS))

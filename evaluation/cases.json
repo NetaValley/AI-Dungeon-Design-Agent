@@ -1,0 +1,11 @@
+[
+["normal42","supported",42,400,28,"SUCCESS"],
+["normal7","supported",7,400,28,"SUCCESS"],
+["normal123","supported",123,400,28,"SUCCESS"],
+["blocked42","blocked",42,400,28,"SUCCESS"],
+["impossible42","impossible",42,400,28,"UNPLAYABLE"],
+["impossible7","impossible",7,400,28,"UNPLAYABLE"],
+["unsupported","unsupported",42,400,28,"INVALID_INPUT"],
+["minimum_grid","supported",42,400,16,"SUCCESS"],
+["blocked_budget1","blocked",42,1,28,"SUCCESS"]
+]

@@ -4,3 +4,12 @@ __pycache__/
 venv/
 .vscode/
 result.json
+vertical_slice_result.json
+.pytest_cache/
+.coverage
+htmlcov/
+.env
+.env.*
+!.env.example
+*.pem
+*.key
